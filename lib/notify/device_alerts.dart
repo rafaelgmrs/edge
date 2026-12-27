@@ -454,7 +454,7 @@ class DeviceAlerts {
             kind: 'band_low:${batteryPct!.round()}:'
                 '${DateTime.now().microsecondsSinceEpoch}',
             title: 'Low battery',
-            body: 'Your band is at ${batteryPct!.round()}%. Charge it soon.',
+            body: 'Your band is at ${batteryPct.round()}%. Charge it soon.',
           )));
       if (dropped) {
         // The shared gate refused it — quiet hours, the device category off, no

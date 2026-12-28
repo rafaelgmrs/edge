@@ -2122,7 +2122,11 @@ import 'vendor_sleep.dart';
 // leaves out saved workouts and moving minutes. `hr_dip` / `dip_pct` move and
 // are fixed from the moment the night is scored; with no HR from the day before
 // (first day of wear, pruned raw) the dip is absent. Nothing else moves.
-const int kAlgoVersion = 158;
+// 158 → 159 (#1146): `sdnn_window` (the Apple Health HRV SDNN) also leaves out
+// a 5-minute window whose raw beats bank more beat-time than the window had,
+// the per-window refusal the headline RMSSD already applies. Only nights with
+// such a stretch move, and only `sdnn_window`. Edge-only.
+const int kAlgoVersion = 159;
 
 /// First algo version whose gen4 skin temp comes from u16@72. Older gen4 (or
 /// unstamped) days hold u16@68 counts and stay out of baselines and records.

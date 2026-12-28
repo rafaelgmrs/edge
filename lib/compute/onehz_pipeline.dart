@@ -2169,7 +2169,10 @@ Map<String, dynamic> _deriveDayBundle(Map<String, dynamic> inputJson,
       // headline RMSSD's own refusal of an over-counted stream.
       'sdnn_window': rrCov?.overCounted == true
           ? null
-          : sleepSdnnIndex(nn, nnTimes),
+          : sleepSdnnIndex(nn, nnTimes,
+              rawRrMs: d.sleepRrMs,
+              rawRrTsMs: d.sleepRrTsMs,
+              endMs: d.sleepOffsetSec > 0 ? d.sleepOffsetSec * 1000.0 : null),
       // CV-03 — deceleration capacity (ms). Personal trend only: PRSA anchors on
       // decelerations and pulse-arrival jitter attenuates DC by an amount that
       // varies with signal quality night to night, so a rising line can be a
@@ -2512,23 +2515,77 @@ List<Map<String, num>> _strainCurve(
 /// same floor the nightly RMSSD puts on its windows, so a few beats across a
 /// dropout edge never weigh as much as a full window. Null when no window
 /// qualifies.
+///
+/// #1146: given the RAW beats the NN was cleaned from ([rawRrMs] at
+/// [rawRrTsMs]), a window whose raw beats bank more beat-time than the window
+/// has time is left out too, the per-window refusal the headline RMSSD
+/// (`sleepSessionRmssdDetail`) applies on top of the whole-night one. Without
+/// it, one stretch holding every beat twice, diluted below the whole-night
+/// ceiling by the rest of the night, still went into the Apple Health value
+/// while the headline dropped it. [endMs] bounds the last window, as the
+/// headline's session end does, so a short last window is judged on the time
+/// it actually had.
 double? sleepSdnnIndex(
   List<double> nnMs,
   List<double> nnTimesMs, {
   int minBeats = kMinDiffsPerRmssdWindow + 1,
+  List<double>? rawRrMs,
+  List<double>? rawRrTsMs,
+  double? endMs,
 }) {
   if (nnMs.isEmpty || nnMs.length != nnTimesMs.length) return null;
+  const windowMs = 300000.0;
   final windows = <int, List<double>>{};
   final t0 = nnTimesMs.first;
   for (var i = 0; i < nnMs.length; i++) {
-    (windows[((nnTimesMs[i] - t0) / 300000).floor()] ??= []).add(nnMs[i]);
+    (windows[((nnTimesMs[i] - t0) / windowMs).floor()] ??= []).add(nnMs[i]);
+  }
+  final overCounted = <int>{};
+  if (rawRrMs != null &&
+      rawRrTsMs != null &&
+      rawRrMs.length == rawRrTsMs.length) {
+    final banked = <int, double>{};
+    final earliest = <int, int>{}; // window -> index of its earliest raw beat
+    for (var i = 0; i < rawRrMs.length; i++) {
+      final t = rawRrTsMs[i];
+      if (!t.isFinite || t < t0) continue;
+      final w = ((t - t0) / windowMs).floor();
+      if (sdnnWindowRrCounts(rawRrMs[i])) {
+        banked[w] = (banked[w] ?? 0) + rawRrMs[i];
+      }
+      final lo = earliest[w];
+      if (lo == null || t < rawRrTsMs[lo]) earliest[w] = i;
+    }
+    for (final w in banked.keys) {
+      final start = t0 + w * windowMs;
+      final end = endMs == null
+          ? start + windowMs
+          : math.min(start + windowMs, endMs);
+      final winMs = math.max(0.0, end - start);
+      // The earliest beat's own interval began before its stamp, as in the
+      // headline and in `rrCoverage`.
+      final first = rawRrMs[earliest[w]!];
+      final overhang = sdnnWindowRrCounts(first) ? first : 0.0;
+      if (banked[w]! > kRrCoverageCeiling * (winMs + overhang)) {
+        overCounted.add(w);
+      }
+    }
   }
   final sds = [
-    for (final w in windows.values)
-      if (w.length >= minBeats) stddev(w)!,
+    for (final e in windows.entries)
+      if (e.value.length >= minBeats && !overCounted.contains(e.key))
+        stddev(e.value)!,
   ];
   return mean(sds);
 }
+
+/// The intervals the per-window over-count check counts as beat-time, ms: the
+/// same 300..2400 ms band analytics' `rrCoverage` and the headline's window
+/// check sum (`_rrCoverageCounts` there, which is private). A 65 535 ms
+/// sentinel or a sub-300 ms glitch is not elapsed time. Pinned against the
+/// headline by test/hrv_sdnn_window_test.dart, so the two cannot drift apart
+/// unseen.
+bool sdnnWindowRrCounts(double rrMs) => rrMs >= 300 && rrMs <= 2400;
 
 /// Baevsky Stress Index → a 0-100 resting-tension score, log-mapped over the
 /// plausible resting SI range [kStressScoreFloorSi, kStressScoreCeilingSi].
